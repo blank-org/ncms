@@ -253,10 +253,58 @@ MATHML_ATTRIBUTES = {
 }
 
 
+KATEX_STYLESHEET = (
+    '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css" '
+    'integrity="sha384-WwGtaC6ywCHxA5cstpj/3+xIZvTez8dq2IcBQaXRkenHZ7FVVq1ZROtURwfbtTlG" '
+    'crossorigin="anonymous">'
+)
+KATEX_RENDER_SCRIPT = """
+const fs = require('node:fs');
+const katex = require('katex');
+const latex = fs.readFileSync(0, 'utf8');
+process.stdout.write(katex.renderToString(latex, {
+    displayMode: true,
+    output: 'htmlAndMathml',
+    trust: false,
+    throwOnError: true,
+    strict: 'ignore',
+    maxExpand: 1000,
+    maxSize: 20
+}));
+"""
+
+
+def typeset_katex_equation(expression):
+    package_dir = Path(__file__).resolve().parent
+    if not (package_dir / "node_modules" / "katex" / "package.json").is_file():
+        return None
+    try:
+        result = subprocess.run(
+            ["node", "-e", KATEX_RENDER_SCRIPT],
+            cwd=package_dir,
+            input=expression,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            timeout=10,
+            check=True,
+        )
+        return result.stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"Unable to typeset with KaTeX: {error}", file=sys.stderr)
+        return None
+
+
 def handle_equation(block, notion_client):
     expression = block["equation"].get("expression", "").strip()
     if not expression:
         return ("equation", "")
+    katex_html = typeset_katex_equation(expression)
+    if katex_html:
+        return (
+            "equation",
+            f"\t<div class='ncms-equation ncms-equation-katex' style='max-width:100%;overflow-x:auto'>{katex_html}</div>\n",
+        )
     try:
         root = ElementTree.fromstring(latex_to_mathml(expression, display="block"))
         namespace = f"{{{MATHML_NAMESPACE}}}"
@@ -807,6 +855,8 @@ def render_page_blocks(blocks, skip_block_ids=(), layout=None):
 def render_article_body(blocks, extra_skip=()):
     layout = parse_page_layout(blocks)
     html = render_page_blocks(blocks, skip_block_ids=extra_skip, layout=layout)
+    if 'ncms-equation-katex' in html:
+        html = KATEX_STYLESHEET + '\n' + html
     return html, layout
 
 
