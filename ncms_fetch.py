@@ -4,6 +4,8 @@ import os
 import re
 import sys
 from html import escape
+from xml.etree import ElementTree
+from latex2mathml.converter import convert as latex_to_mathml
 from notion_client import Client
 from dotenv import load_dotenv
 import subprocess
@@ -232,6 +234,50 @@ def handle_code(block, notion_client):
     text = escape(''.join([t.get('plain_text', '') for t in rich_text]), quote=False)
     return ('code', f"\t<pre class='indent-c'><code class='block'>{text}</code></pre>\n")
 
+MATHML_NAMESPACE = "http://www.w3.org/1998/Math/MathML"
+MATHML_ELEMENTS = {
+    "math", "mrow", "mi", "mn", "mo", "mtext", "ms", "mspace",
+    "mfrac", "msqrt", "mroot", "mstyle", "merror", "mpadded", "mphantom",
+    "mfenced", "menclose", "msub", "msup", "msubsup", "munder", "mover",
+    "munderover", "mmultiscripts", "mprescripts", "none", "mtable", "mtr", "mtd",
+}
+MATHML_ATTRIBUTES = {
+    "display", "mathvariant", "mathsize", "mathcolor", "mathbackground",
+    "displaystyle", "scriptlevel", "stretchy", "fence", "separator", "form",
+    "lspace", "rspace", "minsize", "maxsize", "accent", "accentunder",
+    "linethickness", "bevelled", "width", "height", "depth", "voffset",
+    "lquote", "rquote", "notation", "columnalign", "rowalign",
+    "columnspacing", "rowspacing", "columnspan", "rowspan", "columnlines",
+    "rowlines", "frame", "framespacing", "equalrows", "equalcolumns",
+    "align", "linebreak", "movablelimits", "largeop", "symmetric",
+}
+
+
+def handle_equation(block, notion_client):
+    expression = block["equation"].get("expression", "").strip()
+    if not expression:
+        return ("equation", "")
+    try:
+        root = ElementTree.fromstring(latex_to_mathml(expression, display="block"))
+        namespace = f"{{{MATHML_NAMESPACE}}}"
+        if root.tag != namespace + "math":
+            raise ValueError("Invalid MathML document")
+        for node in root.iter():
+            if (
+                not node.tag.startswith(namespace)
+                or node.tag[len(namespace):] not in MATHML_ELEMENTS
+                or any(attribute not in MATHML_ATTRIBUTES for attribute in node.attrib)
+            ):
+                raise ValueError("Unsupported MathML element or attribute")
+        # Serialize validated presentation markup to preserve literal text safely.
+        ElementTree.register_namespace("", MATHML_NAMESPACE)
+        mathml = ElementTree.tostring(root, encoding="unicode", short_empty_elements=False)
+    except Exception as error:
+        print(f"Unable to typeset equation: {error}", file=sys.stderr)
+        mathml = f"<code>{escape(expression, quote=False)}</code>"
+    return ("equation", f"\t<div class='ncms-equation' style='max-width:100%;overflow-x:auto'>{mathml}</div>\n")
+
+
 def handle_divider(block, notion_client):
     return ('divider', "\t<div id='content-body-separator' class='center'></div>\n")
 
@@ -344,6 +390,7 @@ BLOCK_HANDLERS = {
     'table': handle_table,
     'callout': handle_callout,
     'quote': handle_quote,
+    'equation': handle_equation,
     'code': handle_code,
     'divider': handle_divider,
 }
